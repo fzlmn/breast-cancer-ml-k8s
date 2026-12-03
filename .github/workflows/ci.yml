@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: medyagh/setup-minikube@latest
+        with:
+          container-runtime: docker   # docker-env exige le runtime Docker (containerd par défaut -> build impossible)
 
       # Les images sont construites DIRECTEMENT dans le Docker de Minikube : pas d'image load
       - name: Construire les images dans Minikube
