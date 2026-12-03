@@ -1,0 +1,20 @@
+# Partie 9 - HPA : de 2 à 6 Pods selon le CPU (cible 50 % des requests)
+# kubectl autoscale deployment bc-api --cpu-percent=50 --min=2 --max=6 --dry-run=client -o yaml > 09-hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bc-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: bc-api
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 50

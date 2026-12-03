@@ -1,0 +1,30 @@
+﻿apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bc-train-v1
+spec:
+  backoffLimit: 4                  # <--
+  template:
+    spec:
+      restartPolicy: Never         # <-- (probably already there)
+      containers:
+      - name: bc-train-v1
+        image: bc-trainer:1.0
+        imagePullPolicy: IfNotPresent    # <--
+        envFrom:                         # <--
+        - configMapRef:
+            name: ml-config
+        - secretRef:
+            name: minio-secret
+        env:                             # <--
+        - name: MODEL_VERSION
+          value: v1
+        - name: ALGO
+          value: linear
+        resources:                       # <--
+          requests:
+            cpu: 250m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi

@@ -1,0 +1,77 @@
+# PANNE 1 - l'image bc-api:2.1 n'existe pas -> ErrImagePull / ImagePullBackOff
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bc-api
+  labels:
+    app: bc-api
+  annotations:
+    kubernetes.io/change-cause: "v2.1 : image inexistante (panne volontaire)"
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1             # au plus 1 Pod en plus pendant la mise à jour
+      maxUnavailable: 0       # jamais moins de 3 Pods prêts
+  selector:
+    matchLabels:
+      app: bc-api
+  template:
+    metadata:
+      labels:
+        app: bc-api
+    spec:
+      containers:
+      - name: api
+        image: bc-api:2.1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8000
+        envFrom:
+        - configMapRef:
+            name: ml-config           # MINIO_ENDPOINT, REDIS_HOST, ...
+        - secretRef:
+            name: minio-secret        # MINIO_ACCESS_KEY, MINIO_SECRET_KEY
+        env:
+        - name: MODEL_VERSION         # versionné AVEC l'image dans le template -> suit le rollback
+          value: "v2"
+        - name: API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: api-secret
+              key: API_KEY
+        volumeMounts:
+        - name: model-config
+          mountPath: /etc/model-config   # pas de subPath : sinon pas de mise à jour à chaud
+          readOnly: true
+        startupProbe:                 # laisse jusqu'à 60 s au démarrage
+          httpGet:
+            path: /health
+            port: 8000
+          periodSeconds: 2
+          failureThreshold: 30
+        livenessProbe:                # bloquée -> redémarrage du conteneur
+          httpGet:
+            path: /health
+            port: 8000
+          periodSeconds: 10
+          failureThreshold: 3
+        readinessProbe:               # modèles chargés + Redis OK, sinon retiré du Service
+          httpGet:
+            path: /ready
+            port: 8000
+          periodSeconds: 5
+          failureThreshold: 2
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      volumes:
+      - name: model-config
+        configMap:
+          name: model-config

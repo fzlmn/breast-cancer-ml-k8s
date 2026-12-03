@@ -1,0 +1,15 @@
+# Secrets : jamais dans Git (Q5). En CI, ils viennent des secrets GitHub.
+k8s/01-secrets.yaml
+
+# Documents de cours et compte rendu (pas du code)
+*.pdf
+rapport/
+screenshots/
+GUIDE-TP.md
+model-config.yaml
+
+# Divers
+__pycache__/
+*.pyc
+.vscode/
+.idea/

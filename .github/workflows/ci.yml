@@ -1,0 +1,71 @@
+# CI : à chaque push et pull request, on teste TOUTE la stack dans un Kubernetes jetable
+# (Minikube installé sur le runner GitHub). Échec = CI rouge = aucun déploiement (cd.yml).
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: medyagh/setup-minikube@latest
+
+      # Les images sont construites DIRECTEMENT dans le Docker de Minikube : pas d'image load
+      - name: Construire les images dans Minikube
+        run: |
+          eval $(minikube docker-env)
+          docker build -t bc-trainer:1.0 app/trainer
+          docker build -t bc-api:1.0 --build-arg APP_VERSION=1.0 app/api
+          docker build -t bc-front:1.0 app/front
+
+      # Remplace k8s/01-secrets.yaml, qui n'est JAMAIS dans Git (Q5)
+      - name: Créer les Secrets depuis GitHub
+        env:
+          MINIO_ACCESS_KEY: ${{ secrets.MINIO_ACCESS_KEY }}
+          MINIO_SECRET_KEY: ${{ secrets.MINIO_SECRET_KEY }}
+          API_KEY: ${{ secrets.API_KEY }}
+        run: |
+          kubectl create secret generic minio-secret \
+            --from-literal=MINIO_ACCESS_KEY="$MINIO_ACCESS_KEY" \
+            --from-literal=MINIO_SECRET_KEY="$MINIO_SECRET_KEY"
+          kubectl create secret generic api-secret \
+            --from-literal=API_KEY="$API_KEY"
+
+      # L'ordre du TP : MinIO, Job (Complete), Redis, API, front
+      - name: Déployer la stack (ordre du TP)
+        run: |
+          kubectl apply -f k8s/02-configmaps.yaml -f k8s/03-minio.yaml
+          kubectl rollout status deployment/minio --timeout=180s
+          kubectl apply -f k8s/04-train-job-v1.yaml
+          kubectl wait --for=condition=complete job/bc-train-v1 --timeout=600s
+          kubectl logs job/bc-train-v1
+          kubectl apply -f k8s/05-redis.yaml -f k8s/06-api.yaml
+          kubectl apply -f k8s/07-front.yaml
+          kubectl rollout status deployment/redis --timeout=180s
+          kubectl rollout status deployment/bc-api --timeout=300s
+          kubectl rollout status deployment/bc-front --timeout=300s
+
+      - name: Test de fumée
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: |
+          kubectl port-forward svc/bc-api 8000:8000 &
+          sleep 5
+          curl -f http://localhost:8000/api/info
+          echo
+          # une vraie prédiction : vérifie aussi la clé d'API (Secret) et le cache Redis
+          curl -f -X POST http://localhost:8000/api/predict/classification \
+            -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+            -d '{"features":{"mean radius":20.5,"mean texture":21.0,"mean perimeter":135.0,"mean area":1300.0,"worst radius":25.0,"worst concave points":0.2}}'
+          echo
+
+      # En cas d'échec : de quoi diagnostiquer dans les logs de l'onglet Actions
+      - name: Diagnostic (si échec)
+        if: failure()
+        run: |
+          kubectl get all
+          kubectl describe pods | tail -n 80
+          kubectl logs deployment/bc-api --tail=50 || true

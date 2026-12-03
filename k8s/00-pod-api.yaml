@@ -1,0 +1,17 @@
+﻿apiVersion: v1                 # API group/version for this kind of object (Pod is in the "core" v1 group)
+kind: Pod                      # type of object
+metadata:
+  labels:
+    run: bc-api-pod            # label added by "kubectl run" (Services and Deployments select Pods by label)
+  name: bc-api-pod             # unique name in the namespace
+spec:                          # the desired state
+  containers:
+  - image: bc-api:1.0
+    imagePullPolicy: IfNotPresent   # use the image already in Minikube, don't go to Docker Hub
+    name: bc-api-pod
+    ports:
+    - containerPort: 8000      # documentation only: the app listens on 8000 (uvicorn in the Dockerfile)
+    resources: {}              # no requests/limits yet (Part B)
+  dnsPolicy: ClusterFirst      # the Pod uses the cluster DNS (so names like "minio" can resolve)
+  restartPolicy: Always        # if the CONTAINER crashes, the kubelet restarts it in the same Pod
+status: {}                     # filled in by Kubernetes, not by you

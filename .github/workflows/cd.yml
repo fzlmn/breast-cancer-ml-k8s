@@ -1,0 +1,72 @@
+# CD : si la CI est verte sur main, on déploie la nouvelle API sur le PC du TP (Minikube).
+# Runner auto-hébergé : Minikube est sur le PC, un runner du cloud ne peut pas le joindre.
+# Prérequis sur le PC : Docker Desktop + minikube start + minikube tunnel (pour bc.local),
+# et le runner lancé avec run.cmd sous VOTRE compte Windows (pas en service), pour qu'il
+# utilise votre ~/.kube/config et votre profil Minikube.
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# Un seul déploiement à la fois sur le cluster
+concurrency:
+  group: cd-minikube
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # CI réussie ET déclenchée par un push (jamais par une pull request venant d'un fork)
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: self-hosted
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell          # Windows PowerShell 5.1 (pwsh n'est pas installé sur le PC)
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}   # le commit que la CI a testé
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # Comme dans le TP : build + image load. Tag = id du commit -> une version unique.
+      # APP_VERSION = id court du commit : visible dans /api/info pour vérifier le déploiement.
+      - name: Construire et charger l'image de l'API
+        run: |
+          $short = $env:SHA.Substring(0,7)
+          docker build -t "bc-api:$env:SHA" --build-arg "APP_VERSION=$short" app/api
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          minikube image load "bc-api:$env:SHA"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # Rolling update (partie B) : maxSurge 1, maxUnavailable 0 -> pas de coupure
+      - name: Rolling update
+        id: update
+        run: |
+          $short = $env:SHA.Substring(0,7)
+          kubectl set image deployment/bc-api api="bc-api:$env:SHA"     # le conteneur s'appelle "api"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          kubectl annotate deployment/bc-api kubernetes.io/change-cause="CD : bc-api:$short (commit $short)" --overwrite
+          kubectl rollout status deployment/bc-api --timeout=180s
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # L'Ingress répond-il, et avec la NOUVELLE version ? (minikube tunnel doit tourner)
+      - name: Test de fumée via l'Ingress
+        run: |
+          $short = $env:SHA.Substring(0,7)
+          for ($i = 1; $i -le 5; $i++) {
+            $r = Invoke-RestMethod -Uri http://bc.local/api/info -TimeoutSec 10
+            "app_version=$($r.app_version) model_version=$($r.model_version) pod=$($r.pod)"
+            if ($r.app_version -ne $short) { throw "bc.local renvoie la version $($r.app_version), attendu $short" }
+            Start-Sleep -Seconds 1
+          }
+
+      # Filet de sécurité : si la mise à jour ou le test échoue -> retour à la version d'avant
+      - name: Rollback si échec
+        if: failure() && steps.update.outcome != 'skipped'
+        run: |
+          kubectl rollout undo deployment/bc-api
+          kubectl rollout status deployment/bc-api --timeout=180s
