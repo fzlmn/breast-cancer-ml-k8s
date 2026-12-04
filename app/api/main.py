@@ -128,7 +128,7 @@ def health():
     return {"status": "ok", "pod": POD_NAME}
 
 
-@app.get("/ready-broken")
+@app.get("/ready")
 def ready():
     checks = {"models": state["classifier"] is not None, "redis": redis_ok()}
     body = {"ready": all(checks.values()), "checks": checks, "pod": POD_NAME}
